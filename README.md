@@ -8,7 +8,7 @@ It runs as a SteamVR overlay app (it can start automatically with SteamVR) and c
 
 - **Per-game dynamic resolution** using SteamVR's per-app resolution setting. Each game resumes from the scale it last used.
 - **Automatic refresh-rate detection** from the headset, or a manual target (including half-rate targets for SSW / motion smoothing).
-- **Smoothed, stable adjustments**: time-based smoothing, a dead band around the target, 2% steps and a cooldown between changes, with a faster reaction to severe GPU overruns.
+- **Smoothed, stable adjustments**: time-based smoothing, a dead band around the target, 2% steps and a cooldown between changes. Raises are gradual (at most 10 points at a time, with a longer wait) so the game isn't hit with large resizes; drops are immediate, with a faster reaction to severe GPU overruns.
 - **CPU bottleneck shield**: detects CPU-bound frames and fits the GPU work into the remaining budget, down to a configurable emergency floor.
 - **Live telemetry**: current scale and render size, GPU/CPU frame times, and SteamVR's own late-frame statistics (and whether the CPU or GPU caused them).
 - **"Force 50%" test** to check that resolution changes take effect in a game.

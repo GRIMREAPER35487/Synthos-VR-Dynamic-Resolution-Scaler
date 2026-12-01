@@ -82,14 +82,23 @@ public:
 
         float ratio = m_filteredGpuMs / targetGpuBudgetMs;
 
-        // 4. Cooldown timer: Hold static between resolution changes so the new resolution's frametime is
-        // measured before deciding again (and to prevent texture thrashing). Exception: a severe overrun
-        // may drop resolution early, once a short settle time has passed since the last change.
+        // 4. Sweet-spot deadband: GPU between kDeadbandLow and kDeadbandHigh of the target budget keeps the
+        // resolution locked. The low edge is wide so the swings from moving around a scene don't cause resizes.
+        if (ratio >= kDeadbandLow && ratio <= kDeadbandHigh) {
+            return currentScale;
+        }
+
+        // 5. Cooldown timer: Hold static between resolution changes so the new resolution's frametime is
+        // measured before deciding again (and to prevent texture thrashing). Raises wait kRaiseCooldownFactor
+        // times longer than drops: a raise is never urgent, and each resize can hitch the game or the headset
+        // stream. Exception: a severe overrun may drop resolution early, once a short settle time has passed.
         bool severeOverrunDropOnly = false;
         if (m_lastChangeTime.time_since_epoch().count() > 0) {
             auto sinceChange = now - m_lastChangeTime;
-            if (sinceChange < secondsToDuration(m_cooldownSeconds)) {
-                if (ratio > kSevereOverrunRatio && sinceChange >= secondsToDuration(kSevereOverrunSettleSeconds)) {
+            bool wantsRaise = ratio < kDeadbandLow;
+            float cooldown = wantsRaise ? m_cooldownSeconds * kRaiseCooldownFactor : m_cooldownSeconds;
+            if (sinceChange < secondsToDuration(cooldown)) {
+                if (!wantsRaise && ratio > kSevereOverrunRatio && sinceChange >= secondsToDuration(kSevereOverrunSettleSeconds)) {
                     severeOverrunDropOnly = true;
                 } else {
                     return currentScale;
@@ -97,12 +106,7 @@ public:
             }
         }
 
-        // Sweet-spot deadband (0.88x to 1.08x of target budget)
-        if (ratio >= 0.88f && ratio <= 1.08f) {
-            return currentScale; // Perfect sweet-spot: Keep resolution locked
-        }
-
-        // 5. PURE MATH-BASED TARGET SCALE CALCULATION
+        // 6. PURE MATH-BASED TARGET SCALE CALCULATION
         // Exact target scale required to bring GPU frametime back to target budget
         float exactMathScale = currentScale * (targetGpuBudgetMs / m_filteredGpuMs);
 
@@ -127,7 +131,7 @@ public:
             return currentScale;
         }
 
-        // 6. Apply ONCE if target differs from current scale by at least 2% (0.02)
+        // 7. Apply ONCE if target differs from current scale by at least 2% (0.02)
         if (std::abs(newTargetScale - currentScale) >= 0.020f) {
             m_lastChangeTime = now;
             return newTargetScale;
@@ -156,6 +160,11 @@ public:
     static constexpr float kSevereOverrunSettleSeconds = 1.0f;
     // Largest increase allowed in one change (scale units, e.g. 0.10 = +10 percentage points)
     static constexpr float kMaxRaiseStep = 0.10f;
+    // GPU time as a fraction of the target budget that counts as "close enough" (no change)
+    static constexpr float kDeadbandLow = 0.80f;
+    static constexpr float kDeadbandHigh = 1.08f;
+    // Raises wait this many times the configured cooldown after any change (drops use the cooldown as is)
+    static constexpr float kRaiseCooldownFactor = 2.0f;
 
 private:
     static Clock::duration secondsToDuration(float seconds) {

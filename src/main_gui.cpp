@@ -170,15 +170,24 @@ void loadConfigFromFile(const std::filesystem::path& filepath, AppConfig& cfg) {
     }
 }
 
-// Writes a game's per-app resolution scale to SteamVR (integer percent + float). False if SteamVR isn't available.
+// Writes a game's per-app resolution scale to SteamVR as an integer percent (the key SteamVR's own per-app
+// slider uses). One write per change: every write makes SteamVR save its settings and tell the game, and a
+// second write right after caused a second resize signal. A float `supersampleScale` that older versions of
+// this app also wrote is removed once, so it can't disagree with `resolutionScale`.
+// False if SteamVR isn't available.
 bool writeAppScale(const char* appKey, float scale) {
     if (!vr::VRSettings() || !appKey || appKey[0] == '\0') return false;
     int32_t intPct = static_cast<int32_t>(std::round(scale * 100.0f));
-    vr::EVRSettingsError err1 = vr::VRSettingsError_None;
-    vr::EVRSettingsError err2 = vr::VRSettingsError_None;
-    vr::VRSettings()->SetInt32(appKey, "resolutionScale", intPct, &err1);
-    vr::VRSettings()->SetFloat(appKey, vr::k_pch_SteamVR_SupersampleScale_Float, scale, &err2);
-    logDebug("[VERBOSE VRSETTINGS UPDATE] GameKey=" + std::string(appKey) + " IntScale=" + std::to_string(intPct) + "% FloatScale=" + std::to_string(scale));
+    vr::EVRSettingsError err = vr::VRSettingsError_None;
+    vr::VRSettings()->SetInt32(appKey, "resolutionScale", intPct, &err);
+    logDebug("[VERBOSE VRSETTINGS UPDATE] GameKey=" + std::string(appKey) + " IntScale=" + std::to_string(intPct) + "%");
+
+    vr::EVRSettingsError legacyErr = vr::VRSettingsError_None;
+    vr::VRSettings()->GetFloat(appKey, vr::k_pch_SteamVR_SupersampleScale_Float, &legacyErr);
+    if (legacyErr == vr::VRSettingsError_None) {
+        vr::VRSettings()->RemoveKeyInSection(appKey, vr::k_pch_SteamVR_SupersampleScale_Float, &legacyErr);
+        logDebug("[VERBOSE VRSETTINGS UPDATE] GameKey=" + std::string(appKey) + " removed legacy supersampleScale");
+    }
     return true;
 }
 
@@ -725,7 +734,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                             }
                         }
 
-                        // COMPLETE VRSETTINGS UPDATE WITH DUAL WRITE (Int32 + Float)
+                        // Write the game's scale to SteamVR when it moved by a step (or a rewrite was forced)
                         if (lastAppliedVrScale < 0.0f || std::abs(appliedVrScale - lastAppliedVrScale) >= 0.019f) {
                             if (writeAppScale(appKeyBuf, appliedVrScale)) {
                                 lastAppliedVrScale = appliedVrScale;

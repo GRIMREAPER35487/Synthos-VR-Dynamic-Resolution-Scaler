@@ -35,7 +35,7 @@ static float feed(SmoothingEngine& e, float gpu, float cpu, float scale, Clock::
 static void testDeadbandHoldsScale() {
     auto e = makeEngine();
     auto t = Clock::now();
-    float scale = feed(e, 9.0f, 4.0f, 1.0f, t, 5s); // ratio 0.95, inside 0.88..1.08
+    float scale = feed(e, 9.0f, 4.0f, 1.0f, t, 5s); // ratio 0.95, inside 0.80..1.08
     CHECK_NEAR(scale, 1.0f, 1e-6f);
 }
 
@@ -51,7 +51,7 @@ static void testUnderBudgetRaisesClampedToMax() {
     auto t = Clock::now();
     float scale = e.update(4.0f, 2.0f, 1.0f, t); // would want 2.36x: capped to one +0.10 step
     CHECK_NEAR(scale, 1.10f, 1e-4f);
-    scale = feed(e, 4.0f, 2.0f, scale, t, 10s); // later steps stop at max 1.20
+    scale = feed(e, 4.0f, 2.0f, scale, t, 20s); // later steps stop at max 1.20
     CHECK_NEAR(scale, 1.20f, 1e-4f);
 }
 
@@ -64,7 +64,7 @@ static void testRaisesGraduallyFromLowScale() {
     CHECK_NEAR(scale, 0.75f, 1e-4f);
     for (int i = 0; i < 10; ++i) {
         prev = scale;
-        scale = feed(e, 3.0f, 2.0f, scale, t, 3100ms);
+        scale = feed(e, 3.0f, 2.0f, scale, t, 6100ms); // raises wait 2x the 3 s cooldown
         CHECK(scale - prev <= SmoothingEngine::kMaxRaiseStep + 1e-4f);
     }
     CHECK_NEAR(scale, 1.20f, 1e-4f);
@@ -102,6 +102,25 @@ static void testCooldownBlocksRaisesEvenWhenFarUnder() {
     float scale = e.update(12.0f, 4.0f, 1.0f, t); // change #1 -> 0.78
     scale = feed(e, 3.0f, 2.0f, scale, t, 2900ms); // far under budget, but raising always waits
     CHECK_NEAR(scale, 0.78f, 1e-4f);
+}
+
+// Raises wait twice the cooldown: still held just past 3 s, allowed after 6 s
+static void testRaiseCooldownLongerThanDrop() {
+    auto e = makeEngine();
+    auto t = Clock::now();
+    float scale = e.update(12.0f, 4.0f, 1.0f, t); // change #1 -> 0.78
+    scale = feed(e, 3.0f, 2.0f, scale, t, 5900ms);
+    CHECK_NEAR(scale, 0.78f, 1e-4f);
+    scale = feed(e, 3.0f, 2.0f, scale, t, 200ms);
+    CHECK(scale > 0.78f);
+}
+
+// GPU a little under budget (moving around a scene) must not cause a raise
+static void testWideDeadbandIgnoresSmallHeadroom() {
+    auto e = makeEngine();
+    auto t = Clock::now();
+    float scale = feed(e, 7.8f, 4.0f, 1.0f, t, 20s); // ratio 0.83: inside 0.80..1.08
+    CHECK_NEAR(scale, 1.0f, 1e-6f);
 }
 
 static void testSevereOverrunDropsAfterSettle() {
@@ -173,6 +192,8 @@ int main() {
         {"clamps to min", testClampsToMin},
         {"cooldown blocks moderate changes", testCooldownBlocksModerateChanges},
         {"cooldown blocks raises even when far under", testCooldownBlocksRaisesEvenWhenFarUnder},
+        {"raise cooldown longer than drop", testRaiseCooldownLongerThanDrop},
+        {"wide deadband ignores small headroom", testWideDeadbandIgnoresSmallHeadroom},
         {"severe overrun drops after settle", testSevereOverrunDropsAfterSettle},
         {"time-based smoothing independent of call rate", testTimeBasedSmoothingIndependentOfCallRate},
         {"CPU bottleneck detected and held", testCpuBottleneckDetectedAndHeld},
