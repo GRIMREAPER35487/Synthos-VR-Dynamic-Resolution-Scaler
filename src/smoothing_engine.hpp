@@ -118,6 +118,11 @@ public:
         // Clamp strictly between effective min and max scale limits
         float newTargetScale = (std::clamp)(roundedScale, effectiveMinScale, m_maxScale);
 
+        // Raise gradually: one big jump up (e.g. looking from a heavy scene to an empty one) makes the game
+        // reallocate much larger render targets at once, which can stall the game or the headset link.
+        // Drops stay immediate so overruns are still fixed fast.
+        newTargetScale = (std::min)(newTargetScale, currentScale + kMaxRaiseStep);
+
         if (severeOverrunDropOnly && newTargetScale >= currentScale) {
             return currentScale;
         }
@@ -149,6 +154,8 @@ public:
     static constexpr float kSevereOverrunRatio = 1.25f;
     // ...but only once this long has passed since the last change, so the current resolution is measured first
     static constexpr float kSevereOverrunSettleSeconds = 1.0f;
+    // Largest increase allowed in one change (scale units, e.g. 0.10 = +10 percentage points)
+    static constexpr float kMaxRaiseStep = 0.10f;
 
 private:
     static Clock::duration secondsToDuration(float seconds) {

@@ -49,8 +49,33 @@ static void testOverBudgetDropsToComputedScale() {
 static void testUnderBudgetRaisesClampedToMax() {
     auto e = makeEngine();
     auto t = Clock::now();
-    float scale = e.update(4.0f, 2.0f, 1.0f, t); // would want 2.36x, max is 1.20
+    float scale = e.update(4.0f, 2.0f, 1.0f, t); // would want 2.36x: capped to one +0.10 step
+    CHECK_NEAR(scale, 1.10f, 1e-4f);
+    scale = feed(e, 4.0f, 2.0f, scale, t, 10s); // later steps stop at max 1.20
     CHECK_NEAR(scale, 1.20f, 1e-4f);
+}
+
+// Looking from a heavy scene to an empty one must climb in small steps (one per cooldown), not jump
+static void testRaisesGraduallyFromLowScale() {
+    auto e = makeEngine();
+    auto t = Clock::now();
+    float prev = 0.65f;
+    float scale = e.update(3.0f, 2.0f, prev, t); // wants far above max
+    CHECK_NEAR(scale, 0.75f, 1e-4f);
+    for (int i = 0; i < 10; ++i) {
+        prev = scale;
+        scale = feed(e, 3.0f, 2.0f, scale, t, 3100ms);
+        CHECK(scale - prev <= SmoothingEngine::kMaxRaiseStep + 1e-4f);
+    }
+    CHECK_NEAR(scale, 1.20f, 1e-4f);
+}
+
+// Drops are not limited by the raise cap
+static void testDropsNotCapped() {
+    auto e = makeEngine(false);
+    auto t = Clock::now();
+    float scale = e.update(18.0f, 4.0f, 1.20f, t); // 1.20 * 9.44 / 18 = 0.63 -> clamped to min 0.65
+    CHECK_NEAR(scale, 0.65f, 1e-4f);
 }
 
 static void testClampsToMin() {
@@ -82,14 +107,14 @@ static void testCooldownBlocksRaisesEvenWhenFarUnder() {
 static void testSevereOverrunDropsAfterSettle() {
     auto e = makeEngine();
     auto t = Clock::now();
-    float scale = e.update(4.0f, 2.0f, 1.0f, t); // change #1 -> raise to 1.20
-    CHECK_NEAR(scale, 1.20f, 1e-4f);
+    float scale = e.update(4.0f, 2.0f, 1.0f, t); // change #1 -> raise one step to 1.10
+    CHECK_NEAR(scale, 1.10f, 1e-4f);
     // Heavy scene: GPU 2x budget. Not before the 1 s settle...
     float before = feed(e, 19.0f, 4.0f, scale, t, 900ms);
-    CHECK_NEAR(before, 1.20f, 1e-4f);
+    CHECK_NEAR(before, 1.10f, 1e-4f);
     // ...but well before the 3 s cooldown ends
     float after = feed(e, 19.0f, 4.0f, before, t, 300ms);
-    CHECK(after < 1.20f);
+    CHECK(after < 1.10f);
 }
 
 static void testTimeBasedSmoothingIndependentOfCallRate() {
@@ -143,6 +168,8 @@ int main() {
         {"deadband holds scale", testDeadbandHoldsScale},
         {"over budget drops to computed scale", testOverBudgetDropsToComputedScale},
         {"under budget raises, clamped to max", testUnderBudgetRaisesClampedToMax},
+        {"raises gradually from low scale", testRaisesGraduallyFromLowScale},
+        {"drops not capped", testDropsNotCapped},
         {"clamps to min", testClampsToMin},
         {"cooldown blocks moderate changes", testCooldownBlocksModerateChanges},
         {"cooldown blocks raises even when far under", testCooldownBlocksRaisesEvenWhenFarUnder},
